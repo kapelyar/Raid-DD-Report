@@ -41,9 +41,7 @@
 </main>
 <script>
 const REPORTS = [
-  { id: "bar1", name: "bar1", file: "reports/bar1.html", note: "" },
-  { id: "15_3_bal", name: "15_3_bal", file: "reports/test.html", note: "" },
-  // { id: "bar2", name: "Бой bar2", file: "reports/bar2.html", note: "12.12.2026" },
+  { id: "15_3", name: "15_3", file: "reports/test.html.gz", note: "Record Sky Raid Bala" },
 ];
 // ==================================================
 
@@ -66,13 +64,50 @@ function mark() {
   const id = location.hash.slice(1);
   [...list.children].forEach(b => b.classList.toggle("active", b.dataset.id === id));
 }
-function openFromHash() {
+// --- открытие отчёта: обычный .html или сжатый .html.gz ---
+let currentBlobUrl = null, loadToken = 0;
+const isGz = f => /\.gz($|[?#])/i.test(f);
+
+// Скачивает .gz и распаковывает в браузере. Если сервер уже сам распаковал файл
+// (отдал с заголовком Content-Encoding), байты не gzip, и мы берём их как есть.
+async function loadGz(url) {
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error("HTTP " + resp.status);
+  const raw = await resp.blob();
+  const head = new Uint8Array(await raw.slice(0, 2).arrayBuffer());
+  let data = raw;
+  if (head[0] === 0x1f && head[1] === 0x8b) {
+    if (typeof DecompressionStream === "undefined")
+      throw new Error("браузер не умеет распаковывать, обновите его");
+    data = await new Response(raw.stream().pipeThrough(new DecompressionStream("gzip"))).blob();
+  }
+  return new Blob([data], { type: "text/html;charset=utf-8" });
+}
+
+async function openFromHash() {
   const r = REPORTS.find(x => x.id === location.hash.slice(1));
   mark();
   if (!r) return;
-  $("empty").hidden = true; frame.hidden = false;
-  frame.src = r.file;
+  const token = ++loadToken;
   $("title").textContent = r.name;
+  if (!isGz(r.file)) {
+    $("empty").hidden = true; frame.hidden = false;
+    frame.src = r.file;
+    return;
+  }
+  frame.hidden = true;
+  $("empty").hidden = false; $("empty").textContent = "Загрузка и распаковка…";
+  try {
+    const blob = await loadGz(r.file);
+    if (token !== loadToken) return;          // пользователь уже выбрал другой отчёт
+    const url = URL.createObjectURL(blob);
+    if (currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
+    currentBlobUrl = url;
+    frame.src = url; frame.hidden = false; $("empty").hidden = true;
+  } catch (e) {
+    if (token !== loadToken) return;
+    $("empty").textContent = "Не удалось открыть отчёт: " + e.message;
+  }
 }
 $("toggle").onclick = () => {
   const hidden = document.body.classList.toggle("collapsed");
